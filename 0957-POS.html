@@ -12,7 +12,12 @@
 body{margin:0;background:var(--bg);color:var(--text);min-height:100vh;min-height:100dvh;-webkit-tap-highlight-color:transparent}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;touch-action:manipulation;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:12px 16px;min-height:48px;font-weight:650}
-button:active:not(:disabled){filter:brightness(.83);transform:scale(.985)}
+button{transition:transform 90ms ease-out,filter 90ms ease-out}
+button:active:not(:disabled){filter:brightness(.78);transform:scale(.955)}
+button.pos-feedback{animation:pos-tap 180ms ease-out}
+@keyframes pos-tap{0%{transform:scale(.955);filter:brightness(.78)}100%{transform:scale(1);filter:brightness(1)}}
+@media(prefers-reduced-motion:reduce){button{transition:none}button.pos-feedback{animation:none}button:active:not(:disabled){transform:none}}
+.feedback-settings{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.feedback-settings label{display:flex;align-items:center;gap:10px;min-height:48px}.feedback-settings input{width:24px;height:24px;min-height:0;accent-color:var(--accent)}
 button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 button:disabled{cursor:default;opacity:.38}
 input{color-scheme:dark;background:var(--card);border:1px solid var(--line);padding:10px 12px;border-radius:10px;min-height:44px;max-width:100%}
@@ -170,7 +175,7 @@ th{font-size:13px;color:var(--muted);font-weight:500}
 <body>
 <div class="shell">
 <header>
-<div class="brand"><strong>0957</strong><span>POS</span><small class="version-label">V3.3</small></div>
+<div class="brand"><strong>0957</strong><span>POS</span><small class="version-label">V3.4</small></div>
 <div class="date-control" id="dateControl"><label for="day">營業日期</label><input id="day" type="date"></div>
 <div class="header-actions"><button class="analysis-nav" id="analysisBtn">消費分析</button><button class="secondary" id="historyBtn">交易紀錄</button><button class="secondary" id="backupBtn">資料管理</button></div>
 </header>
@@ -231,6 +236,7 @@ th{font-size:13px;color:var(--muted);font-weight:500}
 <div class="screen-header"><button class="back" data-back>← 返回點餐</button><h1>資料管理</h1></div>
 <div class="report-card"><h2>銷售資料</h2><p class="notice">所有交易紀錄儲存在目前的瀏覽器。換裝置前請匯出備份，再於新裝置匯入。CSV 可使用 Numbers 或 Excel 查看。</p>
 <div class="backup-actions"><button id="exportBackup">匯出備份 JSON</button><button id="exportCsv">匯出 CSV</button><button id="importBackup">匯入備份</button></div><input hidden id="file" type="file" accept=".json,application/json"><p class="notice" id="backupInfo" role="status"></p></div>
+<div class="report-card"><h2>操作回饋</h2><p class="notice">點餐與增減數量為短促點擊音；結帳及儲存成功為清脆提示音；取消訂單為低音。支援震動的瀏覽器可提供短震動，iPad mini 不支援實體震動。音量由裝置控制。</p><div class="feedback-settings"><label><input type="checkbox" id="soundEnabled">開啟操作音效</label><button id="testSound" type="button">試聽音效</button></div><p class="notice" id="soundInfo" role="status"></p></div>
 <div class="report-card"><h2>營業日期</h2><p class="notice">跨過午夜時不會自動更換營業日期；下次開啟時預設為當天，可在上方手動調整。</p></div>
 </section>
 </div>
@@ -248,6 +254,33 @@ const OLD='0957-pos-v1', KEY='0957-pos-v3';
 const DEFAULT=[{id:'p-bundle',name:'3 瓶',price:100,b:3,c:0},{id:'p-bottle',name:'1 瓶',price:50,b:1,c:0},{id:'p-cup',name:'1 杯',price:30,b:0,c:1}];
 const $=id=>document.getElementById(id),money=n=>'$'+n.toLocaleString('zh-TW'),number=n=>n.toLocaleString('zh-TW');
 const copy=x=>JSON.parse(JSON.stringify(x));
+// Feedback settings are separate from sales and product data.
+const SOUND_KEY='0957-pos-sound-v1';
+let soundEnabled=true,audioCtx=null;
+try{soundEnabled=localStorage.getItem(SOUND_KEY)!=='off'}catch(e){}
+$('soundEnabled').checked=soundEnabled;
+function feedback(kind='tap',test=false){
+  if(!test){try{if(typeof navigator.vibrate==='function')navigator.vibrate(kind==='success'?[12,35,18]:kind==='cancel'?22:9)}catch(e){}}
+  if(!soundEnabled)return;
+  try{
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!Audio){if(test)$('soundInfo').textContent='此瀏覽器不支援音效。';return}
+    if(!audioCtx||audioCtx.state==='closed')audioCtx=new Audio();
+    const ctx=audioCtx;
+    const play=()=>{try{
+      const notes=kind==='success'?[[740,0,.075],[1047,.085,.13]]:kind==='cancel'?[[260,0,.085],[185,.085,.11]]:[[950,0,.035]];
+      const start=ctx.currentTime+.008;
+      for(const [hz,offset,duration] of notes){const osc=ctx.createOscillator(),gain=ctx.createGain(),t=start+offset;osc.type='sine';osc.frequency.value=hz;gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.12,t+.006);gain.gain.exponentialRampToValueAtTime(.0001,t+duration);osc.connect(gain);gain.connect(ctx.destination);osc.start(t);osc.stop(t+duration+.01);osc.onended=()=>{osc.disconnect();gain.disconnect()}}
+      if(test)$('soundInfo').textContent='已播放試聽；若沒有聲音，請確認裝置音量。';
+    }catch(e){if(test)$('soundInfo').textContent='音效播放失敗，請再試一次。'}};
+    if(ctx.state==='running')play();else ctx.resume().then(play).catch(()=>{if(test)$('soundInfo').textContent='瀏覽器未允許音效，請再點一次試聽。'});
+  }catch(e){if(test)$('soundInfo').textContent='音效目前無法使用。'}
+}
+$('soundEnabled').addEventListener('change',()=>{soundEnabled=$('soundEnabled').checked;try{localStorage.setItem(SOUND_KEY,soundEnabled?'on':'off');$('soundInfo').textContent=soundEnabled?'音效已開啟。':'音效已關閉。'}catch(e){$('soundInfo').textContent='設定僅在本次開啟期間有效。'}$('testSound').disabled=!soundEnabled;if(soundEnabled)feedback('tap',true)});
+$('testSound').disabled=!soundEnabled;
+$('testSound').addEventListener('click',()=>feedback('success',true));
+// Capture before existing handlers replace dynamic cart and modal buttons.
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;b.classList.remove('pos-feedback');void b.offsetWidth;b.classList.add('pos-feedback');b.addEventListener('animationend',()=>b.classList.remove('pos-feedback'),{once:true});if(['pay','clearBtn','saveSale','confirmVoid','testSound'].includes(b.id)||b.closest('#productEditForm')&&b.type==='submit')return;feedback('tap')},true);
 const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const int=(n,min=0,max=1000000)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const isDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
@@ -273,8 +306,8 @@ function dayRows(){return state.records.filter(r=>r.day===$('day').value)}
 function totalCart(){return sum([{lines:cart,voided:false}])}
 function addProduct(id){const p=state.products.find(p=>p.id===id);if(!p)return;let l=cart.find(x=>x.id===id);if(l)l.qty=Math.min(1000000,l.qty+1);else cart.push({...p,qty:1});if(storageOK)status('');renderCart()}
 function adjustCart(id,d){const l=cart.find(x=>x.id===id);if(!l)return;l.qty=Math.max(0,Math.min(1000000,l.qty+d));cart=cart.filter(x=>x.qty>0);if(storageOK)status('');renderCart()}
-function cancelCart(){if(!cart.length)return;cart=[];status('已取消目前訂單');renderCart()}
-function checkout(){if(!cart.length||!$('day').value||!storageOK)return;const next=copy(state),r={id:uid(),day:$('day').value,time:new Date().toLocaleTimeString('zh-TW'),lines:copy(cart),voided:false,updated:Date.now()};next.records.push(r);const total=totalCart().money;if(commit(next)){cart=[];status('已完成結帳 '+money(total));render()}}
+function cancelCart(){if(!cart.length)return;cart=[];status('已取消目前訂單');renderCart();feedback('cancel')}
+function checkout(){if(!cart.length||!$('day').value||!storageOK)return;const next=copy(state),r={id:uid(),day:$('day').value,time:new Date().toLocaleTimeString('zh-TW'),lines:copy(cart),voided:false,updated:Date.now()};next.records.push(r);const total=totalCart().money;if(commit(next)){cart=[];status('已完成結帳 '+money(total));render();feedback('success')}}
 function show(which){['main','monthScreen','historyScreen','backupScreen','analysisScreen'].forEach(id=>$(id).hidden=id!==which);$('dateControl').hidden=which!=='main';$('historyBtn').hidden=which!=='main';$('backupBtn').hidden=which!=='main';$('analysisBtn').hidden=which!=='main';if(which==='analysisScreen'){$('analysisDate').value=$('day').value||today();renderAnalysis()}if(which==='monthScreen'){$('month').value=$('day').value.slice(0,7);renderMonth()}if(which==='backupScreen')$('backupInfo').textContent='目前共 '+active(state.records).length+' 筆有效交易，'+state.products.length+' 個品項';if(which==='historyScreen')renderHistory()}
 function renderProducts(){ $('products').innerHTML=state.products.map(p=>'<button class="product" data-add="'+esc(p.id)+'" aria-label="'+esc(p.name)+' '+money(p.price)+'"><span>'+esc(p.name)+'</span><strong>'+money(p.price)+'</strong><i class="plus" aria-hidden="true">+</i></button>').join('')}
 function renderCart(){const s=totalCart();$('cartUnits').textContent=s.b+' 瓶 · '+s.c+' 杯';$('total').textContent=money(s.money);$('clearBtn').disabled=!cart.length;$('pay').disabled=!cart.length||!$('day').value||!storageOK;$('cart').innerHTML=cart.length?cart.map(l=>'<div class="cart-row"><div><strong>'+esc(l.name)+'</strong><small>'+money(l.price)+' / 組</small></div><div class="qty"><button data-cart-dec="'+esc(l.id)+'" aria-label="減少 '+esc(l.name)+'">−</button><b>'+number(l.qty)+'</b><button data-cart-inc="'+esc(l.id)+'" aria-label="增加 '+esc(l.name)+'">+</button></div><strong class="subtotal">'+money(l.qty*l.price)+'</strong></div>').join(''):'<div class="empty">尚未加入品項</div>'}
@@ -290,7 +323,7 @@ function closeModal(){modalFeedback();modalMode='';editingId=null;$('modalCover'
 function manageProducts(){if(!storageOK)return;if(cart.length){alert('請先結帳或取消目前訂單，再編輯品項。');return}openModal('品項管理','products');renderManager()}
 function renderManager(){editingId=null;$('modalBody').innerHTML='<p class="notice">修改名稱或售價只會影響未來交易，過去的銷售數據維持原價。</p><div id="productAdminList">'+state.products.map(p=>'<div class="product-admin-row"><div><strong>'+esc(p.name)+'　'+money(p.price)+'</strong><small class="muted">每組 '+p.b+' 瓶 · '+p.c+' 杯</small></div><button data-product-edit="'+esc(p.id)+'">編輯</button></div>').join('')+'</div><div id="productEditor"></div>';$('modalFooter').innerHTML='<button class="primary" id="newProductBtn">＋ 新增品項</button><button data-modal-close>完成</button>'}
 function editProduct(id){const p=id?state.products.find(x=>x.id===id):{id:null,name:'',price:0,b:0,c:1};if(!p)return;editingId=p.id;$('productEditor').innerHTML='<form id="productEditForm"><h3>'+(id?'編輯品項':'新增品項')+'</h3><div class="product-form"><label class="field">品項名稱<input id="pName" required maxlength="80" value="'+esc(p.name)+'" placeholder="例如 鮮奶茶"></label><label class="field">售價（元）<input id="pPrice" type="number" inputmode="numeric" required min="0" max="1000000" step="1" value="'+p.price+'"></label><label class="field">每組瓶數<input id="pBottles" type="number" inputmode="numeric" required min="0" max="1000000" step="1" value="'+p.b+'"></label><label class="field">每組杯數<input id="pCups" type="number" inputmode="numeric" required min="0" max="1000000" step="1" value="'+p.c+'"></label></div><p class="notice">若是3瓶100，瓶數填3、杯數填0。至少填一個實際銷售數量。</p><div class="backup-actions"><button type="submit" class="primary">儲存品項</button><button type="button" id="cancelProductEdit">取消編輯</button></div></form>';$('productEditForm').addEventListener('submit',e=>{e.preventDefault();saveProduct()});$('pName').focus();$('productEditForm').scrollIntoView({block:'nearest'})}
-function saveProduct(){const fields=['pPrice','pBottles','pCups'];if(fields.some(k=>$(k).value.trim()==='')){alert('請輸入完整價格與數量。');return}const p={id:editingId||uid(),name:$('pName').value.trim(),price:Number($('pPrice').value),b:Number($('pBottles').value),c:Number($('pCups').value)};if(!validProduct(p)){alert('請輸入有效名稱、整數金額，並確認瓶數或杯數至少為1。');return}const next=copy(state);if(editingId){const i=next.products.findIndex(x=>x.id===editingId);if(i<0)return;next.products[i]=p}else next.products.push(p);if(commit(next)){render();renderManager();status('品項已儲存')}}
+function saveProduct(){const fields=['pPrice','pBottles','pCups'];if(fields.some(k=>$(k).value.trim()==='')){alert('請輸入完整價格與數量。');return}const p={id:editingId||uid(),name:$('pName').value.trim(),price:Number($('pPrice').value),b:Number($('pBottles').value),c:Number($('pCups').value)};if(!validProduct(p)){alert('請輸入有效名稱、整數金額，並確認瓶數或杯數至少為1。');return}const next=copy(state);if(editingId){const i=next.products.findIndex(x=>x.id===editingId);if(i<0)return;next.products[i]=p}else next.products.push(p);if(commit(next)){render();renderManager();status('品項已儲存');feedback('success')}}
 function openSales(){if(!storageOK)return;openModal('編輯當日銷售數量','sales');renderSalesList()}
 function renderSalesList(){modalFeedback();editingId=null;const a=active(dayRows()).reverse();$('modalBody').innerHTML='<p class="notice">選擇要修正的交易。點選編輯，修改後按儲存編輯即可生效；取消整筆交易需再次確認。</p>'+(a.length?a.map(r=>'<div class="product-admin-row"><div><small class="muted">'+esc(r.time)+'</small><strong>'+desc(r)+'</strong><small>'+money(sum([r]).money)+'</small></div><button data-sale-edit="'+esc(r.id)+'">編輯</button></div>').join(''):'<p>當日無可編輯的交易。</p>');$('modalFooter').innerHTML='<button data-modal-close>完成</button>'}
 function editSale(id){modalFeedback();const r=state.records.find(x=>x.id===id);if(!r||r.voided)return;editingId=id;modalMode='saleEdit';$('modalTitle').textContent='修改交易數量';$('modalBody').innerHTML='<p class="notice">'+esc(r.day)+'　'+esc(r.time)+'。以原成交價重新計算，數量為0代表取消該品項。</p>'+r.lines.map((l,i)=>'<div class="edit-row"><div><strong>'+esc(l.name)+'</strong><p class="notice">'+money(l.price)+'／組</p></div><div class="qty"><button data-edit-step="-1" data-line="'+i+'" aria-label="減少數量">−</button><input id="saleQty'+i+'" class="saleQty" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="'+l.qty+'" aria-label="'+esc(l.name)+' 組數"><button data-edit-step="1" data-line="'+i+'" aria-label="增加數量">+</button></div></div>').join('')+'<div class="total-row" style="margin-top:16px"><span class="muted">修正後金額</span><strong id="correctedTotal"></strong></div>';$('modalFooter').innerHTML='<button class="danger" id="voidSale">取消整筆交易</button><button id="salesBack">返回</button><button type="button" class="primary" id="saveSale">儲存編輯</button>';document.querySelectorAll('.saleQty').forEach(f=>{f.addEventListener('input',previewCorrection);f.addEventListener('change',previewCorrection)});$('saveSale').addEventListener('click',requestSaleSave);$('voidSale').addEventListener('click',()=>askVoidSale(true));previewCorrection()}
@@ -308,7 +341,7 @@ function saveSale(voided=false){
   if(!commit(next,{onError:(message,conflict)=>{modalFeedback(message,true);if(conflict){if($('saveSale'))$('saveSale').disabled=true;if($('confirmVoid'))$('confirmVoid').disabled=true;if($('voidSale'))$('voidSale').disabled=true;}}}))return false;
   render();modalMode='sales';$('modalTitle').textContent='編輯當日銷售數量';renderSalesList();
   const message=isVoid?'已取消交易，營業額與數量已更新。':'已儲存編輯，營業額與數量已更新。';
-  modalFeedback(message);status(message);return true;
+  modalFeedback(message);status(message);feedback(isVoid?'cancel':'success');return true;
 }
 function download(name,data,type){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function backup(){if(!storageOK){alert('無法讀取資料，請確認備份。');return}download('0957-backup.json',JSON.stringify(state),'application/json')}
